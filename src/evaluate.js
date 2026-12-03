@@ -1,7 +1,7 @@
 // Gathers what decide() needs from the API and publishes the status for a head commit.
 // Nothing from the pull request is ever run.
 
-import { CODEOWNERS_PATHS, parseCodeowners } from './codeowners.js';
+import { CODEOWNERS_PATHS, CodeownersError, parseCodeowners } from './codeowners.js';
 import { decide, latestVerdicts, requirements } from './decide.js';
 
 // GitHub lists at most 300 files for a comparison
@@ -59,13 +59,35 @@ function reader(request, repo) {
 		return new Map(comparison.files.map((f) => [f.filename, `${f.status}:${f.sha}:${f.previous_filename ?? ''}`]));
 	});
 
-	return { rules, team, details, files, changes };
+	const commits = memo((number) => list(request, `/repos/${repo}/pulls/${number}/commits`));
+
+	return { rules, team, details, files, changes, commits };
+}
+
+/**
+ * Whether every commit is the author's own and signed. The signature belongs to the committer, so
+ * that must be the author too, or GitHub itself; otherwise anyone could sign a commit naming a
+ * trusted author.
+ */
+export function ownCommits(commits, total, author) {
+	const me = author.toLowerCase();
+	// The API lists at most 250 commits
+	if (!commits.length || commits.length < total) return false;
+	return commits.every(
+		(c) => c.commit.verification?.verified && c.author?.login.toLowerCase() === me && [me, 'web-flow'].includes(c.committer?.login.toLowerCase())
+	);
 }
 
 /** One PR's verdict, or null if its base has no CODEOWNERS. Reviews are always read afresh. */
 async function judge(request, repo, read, number) {
 	const pr = await read.details(number);
-	const rules = await read.rules(pr.base.ref);
+	let rules;
+	try {
+		rules = await read.rules(pr.base.ref);
+	} catch (e) {
+		if (e instanceof CodeownersError) return { state: 'failure', description: e.message.slice(0, 140) };
+		throw e;
+	}
 	if (!rules) return null;
 	if (!rules.some((r) => r.owners.length)) return { state: 'failure', description: 'No owners found in CODEOWNERS' };
 
@@ -89,7 +111,9 @@ async function judge(request, repo, read, number) {
 	};
 
 	const verdicts = latestVerdicts(await list(request, `/repos/${repo}/pulls/${number}/reviews`));
-	return decide({ author: pr.user.login, needs, teams, verdicts, isFresh });
+	const trusted = async (logins) =>
+		logins.includes(pr.user.login.toLowerCase()) && ownCommits(await read.commits(number), pr.commits, pr.user.login);
+	return decide({ author: pr.user.login, needs, teams, verdicts, isFresh, trusted });
 }
 
 /**
