@@ -6,100 +6,63 @@ GitHub has no setting for this ([community#9636](https://github.com/orgs/communi
 
 ## What it checks
 
-The `Code owner approval` status on a PR's head commit:
+The `Code owner approval` status on a PR's head commit. It follows GitHub's code owner rules:
 
-- **passes** when a code owner opened the PR;
-- **passes** when a code owner's latest review approves it and no code owner's latest review requests changes;
-- **fails** otherwise, with the reason as the status description.
+- CODEOWNERS is read from the base branch (`.github/CODEOWNERS`, `CODEOWNERS` or `docs/CODEOWNERS`, whichever comes first).
+- For each changed file the last matching pattern wins. A rename counts as both paths.
+- Any one listed owner of a file is enough. Unowned files need no approval.
+- Owners can be users or `@org/team`. Email owners can't be matched to a reviewer, so their files can't be approved.
 
-Owners are every user listed in `.github/CODEOWNERS`, `CODEOWNERS` or `docs/CODEOWNERS` on the default branch, whichever comes first. Per-path ownership and `@org/team` entries aren't resolved, so it suits repos where the same people own everything.
+With these differences:
 
-## Setup
+- **Your own files need no review.** An author who owns a file counts as its approval.
+- **Approvals lapse per file.** An approval stays valid for a file until the PR changes that file differently, even after a force push. If GitHub can't list a comparison in full (300 files), the approval lapses.
+- A changes-requested review from an owner of any changed file blocks.
+- A change to CODEOWNERS always needs an owner, even if no pattern matches it.
 
-Add two workflows. The first sets the status:
+It's a GitHub App backed by a small Cloudflare Worker. Nothing runs in GitHub Actions, so the [default policy blocking `pull_request_target`](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target#how-the-default-policy-works) doesn't affect it, and repos need no workflow files. It stores nothing and never runs code from a PR.
 
-```yaml
-# .github/workflows/code-owner-approval.yml
-name: Code owner approval
+## Deploy
 
-on:
-  pull_request_target:
-    types: [opened, reopened, synchronize, ready_for_review]
-  workflow_run:
-    workflows: [Code owner review]
-    types: [completed]
-  workflow_dispatch: # re-checks every open PR
-  schedule:
-    - cron: '*/30 * * * *' # backstop if a review's relay didn't run
+1. [Register a GitHub App](https://github.com/settings/apps/new):
+   - Webhook URL: the Worker's URL (use a placeholder until step 3), with a random webhook secret.
+   - Repository permissions: **Commit statuses** read and write, **Pull requests** read, **Contents** read.
+   - Organization permissions: **Members** read, to resolve teams.
+   - Events: **Pull request** and **Pull request review**.
+   - Where it can be installed: **Any account** if your repos span more than one user or organization. Others could then install it too, and their events would use your Worker.
+2. Generate a private key and convert it to PKCS#8, which WebCrypto needs:
+   ```bash
+   openssl pkcs8 -topk8 -nocrypt -in downloaded.pem -out app.pkcs8.pem
+   ```
+3. Deploy, set the secrets, and put the Worker's URL in the App's settings:
+   ```bash
+   npm run deploy
+   npx wrangler@4 secret put APP_ID
+   npx wrangler@4 secret put PRIVATE_KEY < app.pkcs8.pem
+   npx wrangler@4 secret put WEBHOOK_SECRET
+   ```
 
-# One run at a time per commit, so an older evaluation can't publish over a newer one. A queued
-# run is replaced by a newer one for the same commit, which is fine: each run reads the reviews fresh.
-concurrency:
-  group: code-owner-approval-${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha || 'all' }}
+The number of API calls grows with a PR's files, reviews and teams, so check the [Workers subrequest limit](https://developers.cloudflare.com/workers/platform/limits/) for your plan.
 
-permissions:
-  statuses: write
-  pull-requests: read
-  contents: read
+Set a `STATUS_CONTEXT` variable to change the status name.
 
-jobs:
-  evaluate:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: DTTerastar/code-owner-approval@v1
-```
+## Add a repo
 
-The second passes reviews on to the first. It runs with no permissions and does nothing else:
-
-```yaml
-# .github/workflows/code-owner-review.yml
-name: Code owner review
-
-on:
-  pull_request_review:
-    types: [submitted, edited, dismissed]
-
-permissions: {}
-
-jobs:
-  relay:
-    runs-on: ubuntu-latest
-    steps:
-      - run: echo "Review on PR ${{ github.event.pull_request.number }}, Code owner approval re-checks it"
-```
-
-Then, in branch protection or a ruleset for your default branch:
-
-1. Add **Code owner approval** as a required status check.
-2. Turn off **Require review from Code Owners**, and set the required approvals to 0. The check now does that job.
-3. Run the **Code owner approval** workflow once by hand, so open PRs get a status.
-
-## Why two workflows
-
-On `pull_request` and `pull_request_review`, a PR from a fork runs the workflow file from its own branch. A contributor could edit that file to always pass, and the check would be forged.
-
-`pull_request_target` runs the PR's base branch's copy of the workflow, and `workflow_run` and `workflow_dispatch` run the default branch's copy. So the status is only ever set from code that's already in your repo, never from the PR. Reviews have no `_target` event, so the relay's only job is to start a `workflow_run` of the real check.
-
-The action refuses to run on any other event. It never checks out or runs code from the PR.
-
-The `schedule` re-check covers the one gap left: a fork PR can delete the relay workflow from its branch, so a later review wouldn't start a re-check. The `concurrency` group stops two runs for the same commit from publishing out of order.
+1. Install the App on the repo. Private repos work too, but GitHub only enforces required checks on them with a paid plan (Pro, Team or Enterprise).
+2. Have a CODEOWNERS file. Without one, no status is set.
+3. In the ruleset or branch protection for the default branch, require **Code owner approval** and select the App as its source. Turn off **Require review from Code Owners** and set required approvals to 0.
+4. Close and reopen any PR that was already open, so it gets a status.
+5. Delete the old `code-owner-approval.yml` and `code-owner-review.yml` workflows, if present.
 
 ## Limits
 
-- **Anyone with write access can forge the status.** A workflow on their own branch gets a write token and can post `Code owner approval: success` itself, and GitHub can't tell it apart from this workflow, since both come from GitHub Actions. That makes this safe against fork contributors, but not against collaborators with write access. If you need it to hold against them, publish the status with a GitHub App whose key is stored in an environment that only the default branch can use, and require the check from that app.
-- Per-path ownership and `@org/team` owners aren't resolved (see above).
-
-## Inputs
-
-| Input | Default | |
-|---|---|---|
-| `token` | `github.token` | Needs `statuses: write`, `pull-requests: read`, `contents: read` |
-| `context` | `Code owner approval` | Name of the status to set and require |
+- Requiring the status from the App is what stops a collaborator's own workflow from forging it. Without that source selected, anyone with write access can.
+- A status belongs to a commit. When open PRs share a head commit, the strictest result is published, but a new PR shows the earlier status until its delivery is handled.
+- There is no scheduled re-check. If a delivery fails, redeliver it from the App's **Advanced** page. CODEOWNERS and team membership changes apply at a PR's next push or review.
+- PRs with more files than GitHub's API lists fail.
 
 ## Development
 
 ```bash
-node --test index.test.js
+npm test
 ```
-
-The action is composite. It runs `index.js` through [`actions/github-script`](https://github.com/actions/github-script), so there's nothing to build or bundle.
