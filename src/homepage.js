@@ -56,6 +56,12 @@ export const homepage = `<!doctype html>
     </ol>
     <p>No workflow files or repository secrets needed. The <a href="https://github.com/TerastarLabs/ownergate#add-a-repo">setup guide</a> covers existing review requirements and pull requests.</p>
   </section>
+  <section id="status-help">
+    <h2>Waiting for a status?</h2>
+    <p><strong>Expected</strong> means GitHub has no result from OwnerGate for this commit. Confirm the app has access and CODEOWNERS exists on the PR's base branch, then close and reopen the PR to trigger an evaluation.</p>
+    <p><strong>Pending</strong> means an evaluation started. If it stays pending, or shows an error, ask the app maintainer to inspect the webhook delivery in the app's Advanced settings and redeliver it after fixing the problem. OwnerGate cannot publish a result if GitHub cannot deliver the webhook or the app cannot authenticate.</p>
+    <p>A failure that asks for an owner's approval is a completed evaluation: request the review described by the status. <a href="https://github.com/TerastarLabs/ownergate#troubleshooting">More troubleshooting help</a>.</p>
+  </section>
   <footer>Reads pull requests, repository contents and organization members; writes commit statuses. Never runs your code or stores repository data. <a href="https://github.com/TerastarLabs/ownergate">Open source on GitHub.</a></footer>
 </main>
 </body>
