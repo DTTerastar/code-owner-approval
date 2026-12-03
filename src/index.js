@@ -1,7 +1,7 @@
 // GitHub App webhook handler: sets the "Code owner approval" commit status.
 
 import { evaluate } from './evaluate.js';
-import { homepage } from './homepage.js';
+import { renderHomepage } from './homepage.js';
 import { appJwt, client, verifySignature } from './github.js';
 
 const ACTIONS = {
@@ -19,8 +19,9 @@ function relevant(event, payload) {
 
 export default {
 	async fetch(req, env) {
-		if (new URL(req.url).pathname === '/' && ['GET', 'HEAD'].includes(req.method)) {
-			return new Response(req.method === 'HEAD' ? null : homepage, { headers: {
+		const url = new URL(req.url);
+		if (url.pathname === '/' && ['GET', 'HEAD'].includes(req.method)) {
+			return new Response(req.method === 'HEAD' ? null : renderHomepage(url), { headers: {
 				'content-type': 'text/html; charset=utf-8',
 				'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
 				'x-content-type-options': 'nosniff'

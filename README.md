@@ -1,8 +1,27 @@
-# Code owner approval
+# TerastarLabs OwnerGate
 
-A required status check that works like GitHub's **Require review from Code Owners**, except a code owner's own pull request doesn't need a second reviewer.
+**Code owner approval that doesn't make you review your own work.**
 
-GitHub has no setting for this ([community#9636](https://github.com/orgs/community/discussions/9636)). If you're the only code owner, every PR you open needs an admin bypass to merge.
+OwnerGate is a GitHub App hosted on Cloudflare Workers. It reads your CODEOWNERS file and publishes a **Code owner approval** commit status on pull requests. Files you own need no second reviewer on your own PRs; changes to other owners' files still need their approval.
+
+[Install the app](https://github.com/apps/terastarlabs-ownergate/installations/new) · [Product and setup](https://ownergate.terastar.net/) · [Source](https://github.com/TerastarLabs/ownergate)
+
+Repositories using the hosted app need no workflow files, webhook configuration, or repository secrets. The app uses a single shared webhook and never runs code from a pull request or stores repository data.
+
+## Add a repo
+
+1. **Install [TerastarLabs OwnerGate](https://github.com/apps/terastarlabs-ownergate/installations/new)** on the account and select the repositories to protect. Private repositories are supported; enforcement depends on your GitHub plan.
+2. **Add or confirm CODEOWNERS on the default branch.** For example, `.github/CODEOWNERS` containing `* @your-login`. Without CODEOWNERS, the app publishes no status.
+3. **Require the app's status.** In the default branch's ruleset or branch protection, require **Code owner approval**, selecting **TerastarLabs OwnerGate** as the source. If the status is not yet available to select, open or reopen a PR first. Turn off **Require review from Code Owners** and set required review approvals to 0 if OwnerGate should be the only review gate; other review requirements remain independent.
+4. **Open a PR**, or close and reopen an existing one, to trigger evaluation. Find **Code owner approval** in the checks summary near the merge button on the **Conversation** tab. It is a commit status, with no separate check run or logs in the Checks tab.
+
+The post-install page shows this checklist. **Installation does not create CODEOWNERS or configure repository rules automatically.**
+
+### Moving from the old GitHub Action
+
+Install and configure the app before removing the old approval gate. Preserve or add CODEOWNERS, then delete the legacy `code-owner-approval.yml` / `code-owner-review.yml` workflow (or the equivalent job in another workflow). Replace required checks from that workflow with **Code owner approval** sourced from **TerastarLabs OwnerGate**. Keep unrelated CI jobs and checks.
+
+The app replaces the old `pull_request_target` action. No repository-level webhook is needed.
 
 ## What it checks
 
@@ -43,21 +62,24 @@ package-lock.json  @DTTerastar
 
 A misspelled or misplaced directive fails the check and names the line. The file is read from the base branch, so fixing a broken one takes an admin bypass.
 
-It's a GitHub App backed by a small Cloudflare Worker. Nothing runs in GitHub Actions, so the [default policy blocking `pull_request_target`](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target#how-the-default-policy-works) doesn't affect it, and repos need no workflow files. It stores nothing and never runs code from a PR.
+## Host your own instance
 
-## Deploy
+The public hosted instance is at **https://ownergate.terastar.net/**, with its webhook at **https://ownergate.terastar.net/webhook**. To run a separate instance:
 
 1. [Register a GitHub App](https://github.com/settings/apps/new):
-   - Webhook URL: the Worker's URL (use a placeholder until step 3), with a random webhook secret.
+   - Homepage and optional post-install Setup URL: your Worker's root URL.
+   - Webhook URL: your Worker's `/webhook` URL (use a placeholder until deployed), with a random webhook secret generated using `openssl rand -hex 32` and saved outside the repository.
    - Repository permissions: **Commit statuses** read and write, **Pull requests** read, **Contents** read.
    - Organization permissions: **Members** read, to resolve teams.
    - Events: **Pull request** and **Pull request review**.
+   - Leave OAuth callback, installation user authorization, and device flow disabled.
    - Where it can be installed: **Any account** if your repos span more than one user or organization. Others could then install it too, and their events would use your Worker.
-2. Generate a private key and convert it to PKCS#8, which WebCrypto needs:
+2. Generate a private key and convert it to PKCS#8, which WebCrypto needs. Keep both files outside the repository with permissions restricted to your user:
    ```bash
    openssl pkcs8 -topk8 -nocrypt -in downloaded.pem -out app.pkcs8.pem
    ```
-3. Deploy, set the secrets, and put the Worker's URL in the App's settings:
+3. Run `npx wrangler@4 login` and edit `wrangler.jsonc` with **your** account ID, Worker name, and custom domain. The checked-in configuration targets TerastarLabs; replace it for a separate instance. The custom domain must be in the same Cloudflare account. Alternatively, remove `routes` and enable `workers_dev` to use a `workers.dev` URL. Update the app/install/documentation links in `src/homepage.js` for your instance.
+4. Deploy and set all three Worker secrets. `APP_ID` is the numeric GitHub App ID; `PRIVATE_KEY` is the PKCS#8 PEM; `WEBHOOK_SECRET` must match the app's webhook secret:
    ```bash
    npm run deploy
    npx wrangler@4 secret put APP_ID
@@ -65,17 +87,13 @@ It's a GitHub App backed by a small Cloudflare Worker. Nothing runs in GitHub Ac
    npx wrangler@4 secret put WEBHOOK_SECRET
    ```
 
-A small PR takes about a dozen API calls, but large PRs, many open PRs and many teams take more. The free Workers plan allows 50 [subrequests](https://developers.cloudflare.com/workers/platform/limits/) per delivery, the paid plan 10,000.
+5. Set the app's webhook URL to your deployed `/webhook` endpoint, with SSL verification enabled. Install on a test repository, complete [Add a repo](#add-a-repo), and confirm a real delivery returns HTTP 200 in the app's **Advanced** settings.
+
+Never commit keys, webhook secrets, or local credential files. Retain a secured backup or remove local key files after storing them in Cloudflare, according to your backup policy.
+
+A small PR takes about a dozen API calls, but large PRs, many open PRs and many teams take more. Account for your Workers plan's subrequest limit when evaluating large deliveries.
 
 Set a `STATUS_CONTEXT` variable to change the status name.
-
-## Add a repo
-
-1. Install the App on the repo. Private repos work too, but GitHub only enforces required checks on them with a paid plan (Pro, Team or Enterprise).
-2. Have a CODEOWNERS file. Without one, no status is set.
-3. In the ruleset or branch protection for the default branch, require **Code owner approval** and select the App as its source. Turn off **Require review from Code Owners** and set required approvals to 0.
-4. Close and reopen any PR that was already open, so it gets a status.
-5. Delete the old `code-owner-approval.yml` and `code-owner-review.yml` workflows, if present.
 
 ## Limits
 
@@ -83,9 +101,22 @@ Set a `STATUS_CONTEXT` variable to change the status name.
 - A status belongs to a commit. When open PRs share a head commit, the strictest result is published, but a new PR shows the earlier status until its delivery is handled.
 - There is no scheduled re-check. If a delivery fails, redeliver it from the App's **Advanced** page. CODEOWNERS and team membership changes apply at a PR's next push or review.
 - PRs with more files than GitHub's API lists fail.
+- Team rules require the installation's organization-members read permission and access to the named team. Trust rules fail closed when GitHub's commit identity or signature verification does not match.
+
+## Troubleshooting
+
+- **No status:** confirm the app is installed for this repository and CODEOWNERS exists on the PR's base branch, then reopen the PR. Check the app's **Advanced** page for failed webhook deliveries.
+- **Status passes but merging is blocked:** inspect the ruleset's selected source and any independent review or CI requirements.
+- **Delivery failed:** fix the deployment, credentials, or API limit issue, then redeliver from **Advanced**. There is no automatic scheduled retry.
+- **Newly installed app, existing PR:** installation alone does not evaluate old PRs; close and reopen them.
 
 ## Development
 
+Use Node.js 24 or later. There are no runtime package dependencies.
+
 ```bash
 npm test
+npx wrangler@4 deploy --dry-run
 ```
+
+`src/index.js` handles the landing page and signed webhook deliveries; `src/homepage.js` contains the product and post-install page; `src/codeowners.js`, `src/decide.js`, and `src/evaluate.js` implement ownership and review evaluation. Tests fake GitHub; passing tests do not replace live verification of review, team, and trusted-bot behavior.
