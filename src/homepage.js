@@ -18,6 +18,8 @@ export const homepage = `<!doctype html>
     .intro { font-size: 1.2rem; color: #bfccdf; max-width: 660px; }
     .actions { display: flex; flex-wrap: wrap; gap: 24px; align-items: center; margin: 32px 0 60px; }
     .button { background: #a5c7ff; color: #101722; border-radius: 8px; padding: 12px 20px; text-decoration: none; font-weight: 700; }
+    .installed { border: 1px solid #557caf; border-radius: 12px; background: #17273b; padding: 24px; margin-bottom: 48px; }
+    .installed p:last-child { margin-bottom: 0; }
     section { border-top: 1px solid #334055; padding-top: 24px; margin-top: 32px; }
     h2 { font-size: 1.4rem; margin: 0 0 16px; }
     li { margin-bottom: 10px; }
@@ -31,6 +33,7 @@ export const homepage = `<!doctype html>
 <body>
 <main>
   <header><a class="brand" href="/">TerastarLabs OwnerGate</a><a href="https://github.com/TerastarLabs/ownergate">Source &amp; docs</a></header>
+  <!-- installation -->
   <div class="eyebrow">A GitHub App for CODEOWNERS</div>
   <h1>Code owner approval that doesn't make you review your own work.</h1>
   <p class="intro">Keep ownership checks. Skip the extra reviewer on files you own. OwnerGate sets a <code>Code owner approval</code> status on your pull requests, using your repository's CODEOWNERS file.</p>
@@ -57,3 +60,19 @@ export const homepage = `<!doctype html>
 </main>
 </body>
 </html>`;
+
+export function renderHomepage(url) {
+  const installed = url.searchParams.get('setup_action') === 'install'
+    && /^\d+$/.test(url.searchParams.get('installation_id') || '');
+  return homepage.replace('<!-- installation -->', installed ? `
+  <aside class="installed" aria-labelledby="installed-title">
+    <h2 id="installed-title">OwnerGate installed. Finish setting up your repositories.</h2>
+    <p>Installation gives the app access. Complete these steps for each repository you want to protect:</p>
+    <ol>
+      <li>Add or confirm a CODEOWNERS file on the default branch.</li>
+      <li>In your ruleset or branch protection, require <code>Code owner approval</code> and select <strong>TerastarLabs OwnerGate</strong> as its source. Turn off <strong>Require review from Code Owners</strong> and set required review approvals to 0 if OwnerGate should be the only review gate.</li>
+      <li>Open a pull request, or close and reopen an existing one, to trigger the first status. Find it in the checks summary on the Conversation tab.</li>
+    </ol>
+    <p>Installation does not configure repository rules automatically. <a href="https://github.com/TerastarLabs/ownergate#add-a-repo">Read the setup guide</a> for details.</p>
+  </aside>` : '');
+}
