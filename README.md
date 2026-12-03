@@ -20,6 +20,29 @@ With these differences:
 - A changes-requested review from an owner of any changed file blocks.
 - A change to CODEOWNERS always needs an owner, even if no pattern matches it.
 
+## Extensions
+
+Lines starting `#:` apply to the next rule only. GitHub reads them as comments, so the file stays a valid CODEOWNERS.
+
+```
+#: require 2
+/infra/            @org/platform
+
+#: require each
+/db/               @org/security @org/dba
+
+#: trust @dependabot[bot]
+package-lock.json  @DTTerastar
+```
+
+| Directive | Meaning |
+|---|---|
+| `#: require N` | N different owners must approve. An owning author counts as one. |
+| `#: require each` | Every listed owner needs an approval: one person from each team. |
+| `#: trust @login …` | PRs by these authors need no approval for these files, **only if every commit is signature-verified, authored by them, and committed by them or by GitHub**. Never applies to CODEOWNERS itself. |
+
+A misspelled or misplaced directive fails the check and names the line. The file is read from the base branch, so fixing a broken one takes an admin bypass.
+
 It's a GitHub App backed by a small Cloudflare Worker. Nothing runs in GitHub Actions, so the [default policy blocking `pull_request_target`](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target#how-the-default-policy-works) doesn't affect it, and repos need no workflow files. It stores nothing and never runs code from a PR.
 
 ## Deploy
@@ -42,7 +65,7 @@ It's a GitHub App backed by a small Cloudflare Worker. Nothing runs in GitHub Ac
    npx wrangler@4 secret put WEBHOOK_SECRET
    ```
 
-The number of API calls grows with a PR's files, reviews and teams, so check the [Workers subrequest limit](https://developers.cloudflare.com/workers/platform/limits/) for your plan.
+A small PR takes about a dozen API calls, but large PRs, many open PRs and many teams take more. The free Workers plan allows 50 [subrequests](https://developers.cloudflare.com/workers/platform/limits/) per delivery, the paid plan 10,000.
 
 Set a `STATUS_CONTEXT` variable to change the status name.
 

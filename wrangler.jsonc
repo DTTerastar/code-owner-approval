@@ -1,5 +1,7 @@
 {
-	"name": "code-owner-approval",
+	"name": "ownergate",
+	"account_id": "aa865722610003422984a7f47a4a5895",
+	"routes": [{ "pattern": "ownergate.terastar.net", "custom_domain": true }],
 	"main": "src/index.js",
 	"compatibility_date": "2026-12-01",
 	"observability": { "enabled": true }
