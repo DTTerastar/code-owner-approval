@@ -7,6 +7,12 @@ import { decide, latestVerdicts, requirements } from './decide.js';
 // GitHub lists at most 300 files for a comparison
 const COMPARE_LIMIT = 300;
 
+export function publishStatus(request, repo, sha, context, result) {
+	return request('POST', `/repos/${repo}/statuses/${sha}`, {
+		...result, context, target_url: 'https://ownergate.terastar.net/#status-help'
+	});
+}
+
 /** Every page of a list endpoint. */
 async function list(request, path) {
 	const all = [];
@@ -79,7 +85,7 @@ export function ownCommits(commits, total, author) {
 }
 
 /** One PR's verdict, or null if its base has no CODEOWNERS. Reviews are always read afresh. */
-async function judge(request, repo, read, number) {
+async function judge(request, repo, read, number, onStart) {
 	const pr = await read.details(number);
 	let rules;
 	try {
@@ -89,6 +95,7 @@ async function judge(request, repo, read, number) {
 		throw e;
 	}
 	if (!rules) return null;
+	await onStart();
 	if (!rules.some((r) => r.owners.length)) return { state: 'failure', description: 'No owners found in CODEOWNERS' };
 
 	const files = await read.files(number);
@@ -122,11 +129,19 @@ async function judge(request, repo, read, number) {
  */
 export async function evaluate(request, repo, sha, statusContext) {
 	const read = reader(request, repo);
+	let started = false;
+	const onStart = async () => {
+		if (started) return;
+		started = true;
+		await publishStatus(request, repo, sha, statusContext, {
+			state: 'pending', description: 'Checking code owner approvals. See Details if this stays pending.'
+		});
+	};
 	const verdict = async () => {
 		const open = await list(request, `/repos/${repo}/pulls?state=open`);
 		const results = [];
 		for (const pr of open.filter((p) => p.head.sha === sha)) {
-			const r = await judge(request, repo, read, pr.number);
+			const r = await judge(request, repo, read, pr.number, onStart);
 			if (r) results.push(r);
 		}
 		return results.find((r) => r.state === 'failure') ?? results[0] ?? null;
@@ -137,7 +152,7 @@ export async function evaluate(request, repo, sha, statusContext) {
 	// must not be the last word
 	for (let attempt = 0; next && attempt < 3; attempt++) {
 		const published = next;
-		await request('POST', `/repos/${repo}/statuses/${sha}`, { ...published, context: statusContext });
+		await publishStatus(request, repo, sha, statusContext, published);
 		next = await verdict();
 		if (next?.state === published.state && next?.description === published.description) return published;
 	}

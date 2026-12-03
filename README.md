@@ -106,6 +106,7 @@ Set a `STATUS_CONTEXT` variable to change the status name.
 ## Troubleshooting
 
 - **No status:** confirm the app is installed for this repository and CODEOWNERS exists on the PR's base branch, then reopen the PR. Check the app's **Advanced** page for failed webhook deliveries.
+- **Pending or error:** the app publishes a pending status once it finds CODEOWNERS, then a verdict. Evaluation errors publish an error status when GitHub is reachable. The status's **Details** link explains retry steps. If a delivery never arrives, authentication fails, or the Worker stops before it can publish, GitHub may still show Expected or Pending; the maintainer must inspect and redeliver the failed webhook.
 - **Status passes but merging is blocked:** inspect the ruleset's selected source and any independent review or CI requirements.
 - **Delivery failed:** fix the deployment, credentials, or API limit issue, then redeliver from **Advanced**. There is no automatic scheduled retry.
 - **Newly installed app, existing PR:** installation alone does not evaluate old PRs; close and reopen them.

@@ -1,6 +1,6 @@
 // GitHub App webhook handler: sets the "Code owner approval" commit status.
 
-import { evaluate } from './evaluate.js';
+import { evaluate, publishStatus } from './evaluate.js';
 import { renderHomepage } from './homepage.js';
 import { appJwt, client, verifySignature } from './github.js';
 
@@ -38,7 +38,23 @@ export default {
 		// Handled before responding, so a failure shows up as a failed delivery that can be redelivered
 		const app = client(await appJwt(env.APP_ID, env.PRIVATE_KEY));
 		const { token } = await app('POST', `/app/installations/${payload.installation.id}/access_tokens`);
-		const result = await evaluate(client(token), payload.repository.full_name, payload.pull_request.head.sha, env.STATUS_CONTEXT || 'Code owner approval');
-		return new Response(result ? `${result.state}: ${result.description}` : 'No status to set');
+		const request = client(token);
+		const repo = payload.repository.full_name;
+		const sha = payload.pull_request.head.sha;
+		const context = env.STATUS_CONTEXT || 'Code owner approval';
+		try {
+			const result = await evaluate(request, repo, sha, context);
+			return new Response(result ? `${result.state}: ${result.description}` : 'No status to set');
+		} catch (error) {
+			console.error('OwnerGate evaluation failed', error);
+			try {
+				await publishStatus(request, repo, sha, context, {
+					state: 'error', description: 'Unable to check approvals. See Details for setup and retry instructions.'
+				});
+			} catch (statusError) {
+				console.error('OwnerGate could not publish the error status', statusError);
+			}
+			return new Response('Approval evaluation failed. Check the delivery logs and redeliver this webhook.', { status: 502 });
+		}
 	}
 };
