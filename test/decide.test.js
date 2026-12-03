@@ -45,3 +45,42 @@ test('long descriptions are cut to the status limit', async () => {
 	const { description } = await run([`src/${'x'.repeat(200)}`]);
 	assert.strictEqual(description.length, 140);
 });
+
+const extended = parseCodeowners(`
+#: require 2
+/infra/ @alice @org/dba
+#: require each
+/db/ @alice @org/dba
+#: trust @dependabot[bot]
+package-lock.json @alice
+#: trust @dependabot[bot]
+CODEOWNERS @alice
+`);
+const check = (path, { author = 'dev', approvers = [], isTrusted = false } = {}) =>
+	decide({
+		author,
+		needs: requirements(extended, [path]),
+		teams,
+		verdicts: latestVerdicts(approvers.map((a, i) => review(a, 'APPROVED', i))),
+		isFresh: async () => true,
+		trusted: async () => isTrusted
+	});
+
+test('require N counts distinct people, including an owning author', async () => {
+	assert.strictEqual((await check('infra/a', { approvers: ['alice'] })).state, 'failure');
+	assert.strictEqual((await check('infra/a', { approvers: ['alice', 'bob'] })).state, 'success');
+	assert.strictEqual((await check('infra/a', { author: 'alice' })).state, 'failure');
+	assert.strictEqual((await check('infra/a', { author: 'alice', approvers: ['bob'] })).state, 'success');
+});
+
+test('require each needs one approval from every listed owner', async () => {
+	assert.strictEqual((await check('db/a', { approvers: ['bob', 'carol'] })).description, 'Waiting for @alice on db/a');
+	assert.strictEqual((await check('db/a', { approvers: ['bob', 'alice'] })).state, 'success');
+	assert.strictEqual((await check('db/a', { author: 'alice' })).description, 'Waiting for @org/dba on db/a');
+});
+
+test('trust skips review, but never for CODEOWNERS', async () => {
+	assert.strictEqual((await check('package-lock.json', { isTrusted: true })).state, 'success');
+	assert.strictEqual((await check('package-lock.json')).state, 'failure');
+	assert.strictEqual((await check('CODEOWNERS', { isTrusted: true })).state, 'failure');
+});

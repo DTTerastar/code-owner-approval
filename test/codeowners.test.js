@@ -30,3 +30,15 @@ test('parses owners; the last match wins, including one that removes ownership',
 	assert.deepStrictEqual(ruleFor(rules, 'apps/github/x').owners, []);
 	assert.strictEqual(rules.length, 3);
 });
+
+test('directives apply to the next rule only', () => {
+	const [first, second] = parseCodeowners('#: require 2\n# note\n\n#: trust @Dependabot[bot]\n/a @x\n/b @y\n');
+	assert.deepStrictEqual([first.count, first.trust], [2, ['dependabot[bot]']]);
+	assert.deepStrictEqual([second.count, second.trust], [1, []]);
+});
+
+test('a bad directive is an error naming its line', () => {
+	for (const text of ['#: requre 2\n* @a', '#: require 0\n* @a', '#: trust bot\n* @a', '* @a\n#: require 2', '#: require 2\n!x @a']) {
+		assert.throws(() => parseCodeowners(text), /CODEOWNERS line \d/, text);
+	}
+});

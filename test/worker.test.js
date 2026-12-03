@@ -19,6 +19,7 @@ const payload = () => ({
 const pull = ({ number = 7, author = 'contributor', base = 'main' } = {}) => ({
 	number,
 	changed_files: 1,
+	commits: 1,
 	user: { login: author },
 	head: { sha: 'head' },
 	base: { ref: base, sha: `${base}-sha` }
@@ -34,7 +35,7 @@ function delivery(body, { event = 'pull_request', secret = 'shh' } = {}) {
  * Fakes GitHub. `reviews` is a list of responses, one per read; the last one repeats. `pulls` are the
  * open PRs, and `compare` maps a commit to the blob SHA of each file it changes.
  */
-function fakeGitHub(t, { reviews = [[]], pulls = [pull()], codeowners = '* @owner', files = ['a.js'], compare = {} } = {}) {
+function fakeGitHub(t, { reviews = [[]], pulls = [pull()], codeowners = '* @owner', files = ['a.js'], compare = {}, commits = [] } = {}) {
 	const calls = [];
 	const statuses = [];
 	t.mock.method(globalThis, 'fetch', async (url, init) => {
@@ -48,6 +49,7 @@ function fakeGitHub(t, { reviews = [[]], pulls = [pull()], codeowners = '* @owne
 		}
 		if (path.includes('/contents/')) return new Response('', { status: 404 });
 		if (path === '/repos/o/r/pulls') return Response.json(pulls);
+		if (path.endsWith('/commits')) return Response.json(commits);
 		if (path.endsWith('/files')) return Response.json(files.map((filename) => ({ filename })));
 		if (path.endsWith('/reviews')) return Response.json(reviews.length > 1 ? reviews.shift() : reviews[0]);
 		if (path.includes('/compare/')) {
@@ -107,6 +109,27 @@ test('an approval survives a push that leaves the file alone', async (t) => {
 test('an approval lapses when the file changes, including by force push', async (t) => {
 	const { statuses } = await send(t, { reviews: [approval('old')], compare: { old: { 'a.js': '1' }, head: { 'a.js': '3' } } });
 	assert.strictEqual(statuses[0].state, 'failure');
+});
+
+const commit = (author, committer, verified = true) => ({ author: { login: author }, committer: { login: committer }, commit: { verification: { verified } } });
+const bot = 'dependabot[bot]';
+const trusting = { codeowners: `#: trust @${bot}\n* @owner`, pulls: [pull({ author: bot })] };
+
+for (const [name, last, state] of [
+	["the author's own signed commit", commit(bot, 'web-flow'), 'success'],
+	['an unsigned commit', commit(bot, bot, false), 'failure'],
+	["someone else's commit", commit('mallory', 'mallory'), 'failure'],
+	['a commit signed by someone else in the author\'s name', commit(bot, 'mallory'), 'failure']
+]) {
+	test(`trusted author with ${name}: ${state}`, async (t) => {
+		const { statuses } = await send(t, { ...trusting, commits: [last] });
+		assert.strictEqual(statuses[0].state, state);
+	});
+}
+
+test('a bad directive fails the check', async (t) => {
+	const { statuses } = await send(t, { codeowners: '#: nope\n* @owner' });
+	assert.match(statuses[0].description, /CODEOWNERS line 1/);
 });
 
 test('rejects a bad signature without calling GitHub', async (t) => {
